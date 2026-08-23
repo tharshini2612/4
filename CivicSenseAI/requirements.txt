@@ -1,0 +1,16 @@
+# --- Core (required) ---------------------------------------------------
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+python-multipart==0.0.9
+pydantic[email]>=2.9,<3
+# --- Only needed if AI/config.py -> USE_ML_MODELS = True ---------------
+# Uncomment to enable real DistilBERT + Sentence-Transformers inference.
+# Every AI module already falls back to fast offline keyword/lexicon
+# logic automatically if these aren't installed or a model fails to load,
+# so the app runs fine without them too.
+# torch==2.4.1
+# transformers==4.44.2
+# sentence-transformers==3.0.1
+
+# --- Optional: only if you deploy behind gunicorn instead of `uvicorn --reload`
+# gunicorn==23.0.0

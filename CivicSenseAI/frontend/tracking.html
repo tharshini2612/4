@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Track a Complaint — CivicSense AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zilla+Slab:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<nav class="topbar">
+  <div class="container">
+    <div class="brand"><span class="seal">CS</span> CivicSense AI</div>
+    <div class="nav-links">
+      <a href="index.html">Home</a>
+      <a href="complaint.html">File a Complaint</a>
+      <a href="tracking.html" class="active">Track Status</a>
+      <a href="admin.html">Admin</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" style="padding-bottom:0;">
+  <div class="container">
+    <span class="eyebrow">Full transparency</span>
+    <h1 style="max-width:none;">Track your complaint</h1>
+    <p class="lede">Enter the Complaint ID you received at submission.</p>
+    <div class="otp-row" style="max-width:460px;">
+      <div class="field"><input type="text" id="cid-input" placeholder="CMP-20260822-7F3K9Q" /></div>
+      <button id="track-btn" class="btn btn-primary">Track</button>
+    </div>
+  </div>
+</header>
+
+<section class="container" id="result" style="display:none; margin: 40px 0 60px;">
+  <div class="grid-2">
+    <div>
+      <div class="ticket" style="margin-bottom:24px;">
+        <div class="perf">
+          <div class="ticket-label">Complaint ID</div>
+          <div class="ticket-id" id="r-id"></div>
+          <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;" id="r-badges"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="timeline" id="r-timeline"></div>
+        <p><strong>Department:</strong> <span id="r-dept"></span></p>
+        <p><strong>Location:</strong> <span id="r-location"></span></p>
+        <p id="r-dup-wrap" style="display:none;"><strong>Linked to:</strong> <span id="r-dup"></span> (same issue, already reported)</p>
+        <p><strong>Officer remarks:</strong> <span id="r-remarks">None yet.</span></p>
+        <div id="r-image-wrap" style="display:none; margin-top:14px;">
+          <img id="r-image" style="max-width:100%; border-radius:4px; border:1px solid var(--line);" />
+        </div>
+        <div style="margin-top:18px; display:flex; align-items:center; gap:14px;">
+          <button id="upvote-btn" class="btn btn-secondary">👍 I have this issue too (<span id="r-upvotes">0</span>)</button>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card" style="text-align:center; margin-bottom:24px;">
+        <h3 style="font-size:1rem;">Resolution deadline</h3>
+        <div class="progress-ring" id="ring" style="margin: 0 auto;">
+          <svg width="96" height="96" viewBox="0 0 96 96">
+            <circle class="track" cx="48" cy="48" r="40"></circle>
+            <circle class="fill" id="ring-fill" cx="48" cy="48" r="40" stroke-dasharray="251" stroke-dashoffset="0"></circle>
+          </svg>
+          <div class="center-label" id="ring-label"></div>
+        </div>
+        <p class="hint" id="ring-caption" style="margin-top:10px;"></p>
+      </div>
+      <div id="track-map" class="map"></div>
+    </div>
+  </div>
+</section>
+
+<section class="container" id="not-found" style="display:none; margin: 40px 0 60px;">
+  <div class="card">Complaint ID not found. Double-check the code you received at submission.</div>
+</section>
+
+<footer><div class="container">CivicSense AI — a hackathon prototype for transparent municipal governance.</div></footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="app.js"></script>
+<script>
+let currentId = null;
+let map = null;
+
+function renderTimeline(status) {
+  const steps = ["Pending", "Assigned", "Resolved"];
+  const idx = steps.indexOf(status);
+  return steps.map((s, i) => {
+    let cls = "";
+    if (i < idx) cls = "done"; else if (i === idx) cls = "current";
+    return `<div class="step ${cls}"><div class="bar"></div><div class="dot"></div><div class="step-label">${s}</div></div>`;
+  }).join("");
+}
+
+function renderRing(secondsRemaining, overdue) {
+  const circumference = 251;
+  const ring = document.getElementById("ring");
+  const fill = document.getElementById("ring-fill");
+  const label = document.getElementById("ring-label");
+  ring.classList.toggle("overdue", !!overdue);
+  if (secondsRemaining === null || secondsRemaining === undefined) {
+    fill.style.strokeDashoffset = circumference;
+    label.textContent = "—";
+    return;
+  }
+  // crude visual: fraction of a 72h max window, floor 0
+  const maxWindow = 72 * 3600;
+  const frac = overdue ? 1 : Math.max(0, Math.min(1, 1 - secondsRemaining / maxWindow));
+  fill.style.strokeDashoffset = String(circumference * frac);
+  label.textContent = fmtCountdown(secondsRemaining);
+}
+
+async function loadComplaint(cid) {
+  document.getElementById("result").style.display = "none";
+  document.getElementById("not-found").style.display = "none";
+  try {
+    const c = await api(`/api/complaints/${encodeURIComponent(cid)}`);
+    currentId = c.complaint_id;
+    document.getElementById("r-id").textContent = c.complaint_id;
+    document.getElementById("r-badges").innerHTML =
+      badge(c.status, c.status) + " " + badge(c.priority, c.priority) + (c.escalated ? " " + badge("Escalated", "escalated") : "");
+    document.getElementById("r-timeline").innerHTML = renderTimeline(c.status);
+    document.getElementById("r-dept").textContent = c.department || "Not yet assigned";
+    document.getElementById("r-location").textContent = c.location || "Not specified";
+    document.getElementById("r-remarks").textContent = c.remarks || "None yet.";
+    document.getElementById("r-upvotes").textContent = c.upvotes;
+
+    if (c.duplicate_of) {
+      document.getElementById("r-dup-wrap").style.display = "block";
+      document.getElementById("r-dup").textContent = c.duplicate_of;
+    }
+    if (c.image_path) {
+      document.getElementById("r-image-wrap").style.display = "block";
+      document.getElementById("r-image").src = c.image_path;
+    }
+
+    renderRing(c.sla_seconds_remaining, c.sla_overdue);
+    document.getElementById("ring-caption").textContent = c.sla_overdue
+      ? "Past the SLA deadline — priority was auto-escalated."
+      : "Time remaining before this department's SLA deadline.";
+
+    if (map) { map.remove(); }
+    map = L.map("track-map").setView([c.latitude || 20.5937, c.longitude || 78.9629], c.latitude ? 15 : 4.4);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "© OpenStreetMap" }).addTo(map);
+    if (c.latitude && c.longitude) L.marker([c.latitude, c.longitude]).addTo(map);
+
+    document.getElementById("result").style.display = "block";
+  } catch (e) {
+    document.getElementById("not-found").style.display = "block";
+  }
+}
+
+document.getElementById("track-btn").addEventListener("click", () => {
+  const cid = document.getElementById("cid-input").value.trim();
+  if (cid) loadComplaint(cid);
+});
+document.getElementById("cid-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") document.getElementById("track-btn").click();
+});
+
+document.getElementById("upvote-btn").addEventListener("click", async () => {
+  if (!currentId) return;
+  try {
+    const res = await api(`/api/complaints/${encodeURIComponent(currentId)}/upvote`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ device_id: getDeviceId() }),
+    });
+    document.getElementById("r-upvotes").textContent = res.upvotes;
+    toast("Thanks — this helps prioritize the fix!", "success");
+    loadComplaint(currentId);
+  } catch (e) {
+    toast(e.message, "error");
+  }
+});
+
+// support ?id= deep link from the confirmation ticket
+const params = new URLSearchParams(window.location.search);
+if (params.get("id")) {
+  document.getElementById("cid-input").value = params.get("id");
+  loadComplaint(params.get("id"));
+}
+</script>
+</body>
+</html>

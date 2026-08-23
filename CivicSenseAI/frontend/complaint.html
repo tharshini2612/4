@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>File a Complaint — CivicSense AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zilla+Slab:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<nav class="topbar">
+  <div class="container">
+    <div class="brand"><span class="seal">CS</span> CivicSense AI</div>
+    <div class="nav-links">
+      <a href="index.html">Home</a>
+      <a href="complaint.html" class="active">File a Complaint</a>
+      <a href="tracking.html">Track Status</a>
+      <a href="admin.html">Admin</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" style="padding-bottom:0;">
+  <div class="container">
+    <span class="eyebrow">Step 1 of 2 · Verify → Step 2 · Describe</span>
+    <h1 style="max-width:none;">File a complaint</h1>
+    <p class="lede">We verify your email with a one-time code first, so every complaint on the transparency
+      wall comes from a real person — this is what stops the board from being flooded with junk.</p>
+  </div>
+</header>
+
+<section class="container" style="margin-bottom:60px;">
+  <div class="grid-2">
+    <form id="complaint-form" class="card" autocomplete="off">
+
+      <div class="section-title"><h3 style="margin:0; font-size:1rem;">1 · Verify your email</h3><div class="rule"></div></div>
+      <div class="field">
+        <label for="email">Email address</label>
+        <div class="otp-row">
+          <div class="field"><input type="email" id="email" required placeholder="you@example.com" /></div>
+          <button type="button" id="send-otp-btn" class="btn btn-secondary">Send OTP</button>
+        </div>
+      </div>
+      <div class="field" id="otp-field" style="display:none;">
+        <label for="otp">Enter the 6-digit code</label>
+        <div class="otp-row">
+          <div class="field"><input type="text" id="otp" maxlength="6" placeholder="000000" /></div>
+          <button type="button" id="verify-otp-btn" class="btn btn-teal">Verify</button>
+        </div>
+        <p class="hint" id="otp-hint"></p>
+      </div>
+      <p class="hint" id="verified-hint" style="display:none; color: var(--teal); font-weight:600;">✓ Email verified — you can now fill in the rest below.</p>
+
+      <fieldset id="details-fieldset" disabled style="border:none; padding:0; margin-top:8px;">
+        <div class="section-title"><h3 style="margin:0; font-size:1rem;">2 · Complaint details</h3><div class="rule"></div></div>
+
+        <div class="field-row">
+          <div class="field"><label for="name">Full name</label><input type="text" id="name" required /></div>
+          <div class="field"><label for="phone">Phone number</label><input type="tel" id="phone" required placeholder="10-digit mobile" /></div>
+        </div>
+
+        <div class="field">
+          <label for="location">Location / landmark</label>
+          <input type="text" id="location" required placeholder="e.g. Near Gandhi Market, Ward 12" />
+        </div>
+
+        <div class="field">
+          <label>Pin the exact spot on the map (optional but helps AI catch duplicates)</label>
+          <div id="pin-map" class="map"></div>
+          <p class="hint" id="latlng-hint">Not pinned yet — click the map.</p>
+        </div>
+
+        <div class="field">
+          <label for="complaint">Describe the issue</label>
+          <textarea id="complaint" required placeholder="Be specific: what's wrong, since when, and how urgent it is."></textarea>
+        </div>
+
+        <div class="field">
+          <label>Photo evidence (optional)</label>
+          <div class="upload-drop">
+            <input type="file" id="photo" accept="image/*" />
+          </div>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block">Submit complaint</button>
+      </fieldset>
+    </form>
+
+    <aside class="card" style="height:fit-content;">
+      <h3 style="font-size:1rem;">What happens next</h3>
+      <ol style="padding-left:18px; color:var(--ink-soft); font-size:.92rem;">
+        <li>AI reads your description and assigns a <strong>category</strong> and <strong>department</strong>.</li>
+        <li>Sentiment + urgency wording set an initial <strong>priority</strong>.</li>
+        <li>If someone nearby already reported the same issue, yours is <strong>linked</strong> instead of duplicated — and bumps the priority.</li>
+        <li>A resolution deadline (SLA) starts counting down immediately.</li>
+        <li>You get a <strong>Complaint ID</strong> to track everything on the Track Status page.</li>
+      </ol>
+    </aside>
+  </div>
+</section>
+
+<div id="result-ticket" class="container" style="display:none; margin-bottom:60px;">
+  <div class="ticket" style="max-width:520px;">
+    <div class="perf">
+      <div class="ticket-label">Your tracking ticket</div>
+      <div class="ticket-id" id="result-id"></div>
+      <p id="result-message" style="margin-top:10px;"></p>
+      <a href="tracking.html" class="btn btn-teal">Go to tracking page →</a>
+    </div>
+  </div>
+</div>
+
+<footer><div class="container">CivicSense AI — a hackathon prototype for transparent municipal governance.</div></footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="app.js"></script>
+<script>
+let verifyToken = null;
+let pinnedLat = null, pinnedLng = null;
+
+const map = L.map("pin-map").setView([20.5937, 78.9629], 4.4);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "© OpenStreetMap" }).addTo(map);
+let marker = null;
+map.on("click", (e) => {
+  pinnedLat = e.latlng.lat; pinnedLng = e.latlng.lng;
+  if (marker) marker.setLatLng(e.latlng); else marker = L.marker(e.latlng).addTo(map);
+  document.getElementById("latlng-hint").textContent = `Pinned at ${pinnedLat.toFixed(5)}, ${pinnedLng.toFixed(5)}`;
+});
+if (navigator.geolocation) {
+  navigator.geolocation.getCurrentPosition(pos => {
+    map.setView([pos.coords.latitude, pos.coords.longitude], 14);
+  }, () => {});
+}
+
+document.getElementById("send-otp-btn").addEventListener("click", async () => {
+  const email = document.getElementById("email").value.trim();
+  if (!email) { toast("Enter your email first", "error"); return; }
+  const btn = document.getElementById("send-otp-btn");
+  btn.disabled = true; btn.textContent = "Sending…";
+  try {
+    const res = await api("/api/otp/request", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    document.getElementById("otp-field").style.display = "block";
+    document.getElementById("otp-hint").textContent = res.dev_otp
+      ? `Demo mode: your OTP is ${res.dev_otp} (in production this is emailed, never shown here).`
+      : res.message;
+    toast("OTP sent — check your email", "success");
+  } catch (e) {
+    toast(e.message, "error");
+  } finally {
+    btn.disabled = false; btn.textContent = "Resend OTP";
+  }
+});
+
+document.getElementById("verify-otp-btn").addEventListener("click", async () => {
+  const email = document.getElementById("email").value.trim();
+  const otp = document.getElementById("otp").value.trim();
+  if (!otp) { toast("Enter the OTP", "error"); return; }
+  try {
+    const res = await api("/api/otp/verify", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, otp }),
+    });
+    verifyToken = res.verify_token;
+    document.getElementById("verified-hint").style.display = "block";
+    document.getElementById("details-fieldset").disabled = false;
+    document.getElementById("email").disabled = true;
+    document.getElementById("send-otp-btn").disabled = true;
+    document.getElementById("otp").disabled = true;
+    document.getElementById("verify-otp-btn").disabled = true;
+    toast("Email verified!", "success");
+  } catch (e) {
+    toast(e.message, "error");
+  }
+});
+
+document.getElementById("complaint-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!verifyToken) { toast("Please verify your email first", "error"); return; }
+
+  const fd = new FormData();
+  fd.append("name", document.getElementById("name").value.trim());
+  fd.append("phone", document.getElementById("phone").value.trim());
+  fd.append("email", document.getElementById("email").value.trim());
+  fd.append("verify_token", verifyToken);
+  fd.append("location", document.getElementById("location").value.trim());
+  if (pinnedLat) fd.append("latitude", pinnedLat);
+  if (pinnedLng) fd.append("longitude", pinnedLng);
+  fd.append("complaint", document.getElementById("complaint").value.trim());
+  const file = document.getElementById("photo").files[0];
+  if (file) fd.append("file", file);
+
+  const submitBtn = e.target.querySelector("button[type=submit]");
+  submitBtn.disabled = true; submitBtn.textContent = "Submitting…";
+
+  try {
+    const res = await api("/api/complaints", { method: "POST", body: fd });
+    document.getElementById("result-ticket").style.display = "block";
+    document.getElementById("result-id").textContent = res.complaint_id;
+    document.getElementById("result-message").textContent = res.message;
+    document.getElementById("result-ticket").scrollIntoView({ behavior: "smooth" });
+    e.target.reset();
+    toast("Complaint submitted!", "success");
+  } catch (err) {
+    toast(err.message, "error");
+  } finally {
+    submitBtn.disabled = false; submitBtn.textContent = "Submit complaint";
+  }
+});
+</script>
+</body>
+</html>

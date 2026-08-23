@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Admin Dashboard — CivicSense AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zilla+Slab:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<nav class="topbar">
+  <div class="container">
+    <div class="brand"><span class="seal">CS</span> CivicSense AI</div>
+    <div class="nav-links">
+      <a href="index.html">Home</a>
+      <a href="complaint.html">File a Complaint</a>
+      <a href="tracking.html">Track Status</a>
+      <a href="admin.html" class="active">Admin</a>
+    </div>
+  </div>
+</nav>
+
+<div id="login-view" class="container login-wrap">
+  <div class="card">
+    <h2 style="font-size:1.3rem;">Admin login</h2>
+    <form id="login-form">
+      <div class="field"><label for="user_id">User ID</label><input type="text" id="user_id" required /></div>
+      <div class="field"><label for="password">Password</label><input type="text" id="password" required /></div>
+      <button type="submit" class="btn btn-primary btn-block">Log in</button>
+      <p class="hint" style="margin-top:10px;">Demo credentials: <strong>admin</strong> / <strong>123</strong></p>
+    </form>
+  </div>
+</div>
+
+<div id="dashboard-view" class="container" style="display:none; margin: 32px 0 60px;">
+  <div class="section-title"><h2 style="margin:0;">Admin dashboard</h2><div class="rule"></div>
+    <button id="logout-btn" class="btn btn-secondary">Log out</button>
+  </div>
+
+  <div class="grid-3" id="admin-stats" style="margin-bottom:24px;">
+    <div class="card stat"><div class="num" id="a-total">—</div><div class="label">Total complaints</div></div>
+    <div class="card stat"><div class="num" id="a-pending">—</div><div class="label">Pending</div></div>
+    <div class="card stat"><div class="num" id="a-escalated">—</div><div class="label">Escalated (SLA missed)</div></div>
+  </div>
+
+  <div class="grid-2" style="margin-bottom:24px;">
+    <div class="card"><h3 style="font-size:1rem;">Priority trend by day</h3><canvas id="chart-trend" height="200"></canvas></div>
+    <div class="card"><div id="admin-map" class="map"></div></div>
+  </div>
+
+  <div class="card">
+    <div class="filters">
+      <select id="f-status"><option value="">All statuses</option><option>Pending</option><option>Assigned</option><option>Resolved</option></select>
+      <select id="f-priority"><option value="">All priorities</option><option>Low</option><option>Medium</option><option>High</option><option>Critical</option></select>
+      <input type="text" id="f-search" placeholder="Search complaint / name / ID…" />
+      <button id="f-apply" class="btn btn-secondary">Apply filters</button>
+    </div>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead><tr>
+          <th>ID</th><th>Category</th><th>Priority</th><th>Status</th><th>Department</th><th>SLA</th><th>Upvotes</th>
+        </tr></thead>
+        <tbody id="admin-table-body"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div id="edit-modal" style="display:none; position:fixed; inset:0; background:rgba(23,34,59,.5); z-index:200; align-items:center; justify-content:center;">
+  <div class="card" style="max-width:480px; width:90%;">
+    <h3 style="font-size:1.05rem;">Update complaint <span id="edit-id" class="ticket-id" style="font-size:.9rem;"></span></h3>
+    <p class="hint" id="edit-text"></p>
+    <div class="field"><label>Status</label>
+      <select id="edit-status"><option>Pending</option><option>Assigned</option><option>Resolved</option></select>
+    </div>
+    <div class="field"><label>Priority</label>
+      <select id="edit-priority"><option>Low</option><option>Medium</option><option>High</option><option>Critical</option></select>
+    </div>
+    <div class="field"><label>Department</label><input type="text" id="edit-department" /></div>
+    <div class="field"><label>Officer remarks</label><textarea id="edit-remarks"></textarea></div>
+    <div style="display:flex; gap:10px;">
+      <button id="edit-save" class="btn btn-primary btn-block">Save</button>
+      <button id="edit-cancel" class="btn btn-secondary btn-block">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="app.js"></script>
+<script>
+let adminMap = null;
+let currentItems = [];
+
+function showDashboard() {
+  document.getElementById("login-view").style.display = "none";
+  document.getElementById("dashboard-view").style.display = "block";
+  loadAll();
+}
+
+if (adminToken()) showDashboard();
+
+document.getElementById("login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const res = await api("/api/admin/login", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        user_id: document.getElementById("user_id").value.trim(),
+        password: document.getElementById("password").value.trim(),
+      }),
+    });
+    sessionStorage.setItem("civicsense_admin_token", res.token);
+    toast("Welcome back!", "success");
+    showDashboard();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+});
+
+document.getElementById("logout-btn").addEventListener("click", () => {
+  sessionStorage.removeItem("civicsense_admin_token");
+  window.location.reload();
+});
+
+async function loadAll() {
+  await loadAnalytics();
+  await loadTable();
+}
+
+async function loadAnalytics() {
+  try {
+    const s = await api("/api/admin/analytics", { headers: authHeaders() });
+    document.getElementById("a-total").textContent = s.total;
+    document.getElementById("a-pending").textContent = s.pending;
+    document.getElementById("a-escalated").textContent = s.escalated;
+
+    const labels = s.by_day.map(d => d.day);
+    const counts = s.by_day.map(d => d.count);
+    new Chart(document.getElementById("chart-trend"), {
+      type: "line",
+      data: { labels: labels.length ? labels : ["No data"], datasets: [{
+        label: "Complaints filed", data: counts.length ? counts : [0],
+        borderColor: "#1C6F63", backgroundColor: "rgba(28,111,99,.15)", fill: true, tension: .3
+      }] },
+      options: { plugins: { legend: { display:false } }, scales: { y: { beginAtZero: true, ticks: { precision:0 } } } }
+    });
+  } catch (e) {
+    if (e.message.includes("expired") || e.message.includes("Missing")) {
+      sessionStorage.removeItem("civicsense_admin_token");
+      window.location.reload();
+    }
+  }
+}
+
+async function loadTable() {
+  const status = document.getElementById("f-status").value;
+  const priority = document.getElementById("f-priority").value;
+  const search = document.getElementById("f-search").value.trim();
+  let url = "/api/admin/complaints?";
+  if (status) url += `status=${encodeURIComponent(status)}&`;
+  if (priority) url += `priority=${encodeURIComponent(priority)}&`;
+  if (search) url += `search=${encodeURIComponent(search)}&`;
+
+  const res = await api(url, { headers: authHeaders() });
+  currentItems = res.items;
+  const tbody = document.getElementById("admin-table-body");
+  tbody.innerHTML = "";
+
+  if (adminMap) adminMap.remove();
+  adminMap = L.map("admin-map").setView([20.5937, 78.9629], 4.4);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "© OpenStreetMap" }).addTo(adminMap);
+
+  res.items.forEach(c => {
+    const tr = document.createElement("tr");
+    tr.className = "clickable" + (c.escalated ? " row-escalated" : "");
+    tr.innerHTML = `
+      <td>${c.complaint_id}</td>
+      <td>${escapeHtml(c.category || "-")}</td>
+      <td>${badge(c.priority, c.priority)}</td>
+      <td>${badge(c.status, c.status)}</td>
+      <td>${escapeHtml(c.department || "-")}</td>
+      <td>${fmtCountdown(c.sla_seconds_remaining)}</td>
+      <td>${c.upvotes}</td>
+    `;
+    tr.addEventListener("click", () => openEdit(c));
+    tbody.appendChild(tr);
+
+    if (c.latitude && c.longitude) {
+      L.circleMarker([c.latitude, c.longitude], { radius: 6, color: "#963B36", fillColor: "#B4762B", fillOpacity: .8 })
+        .addTo(adminMap).bindPopup(`${c.complaint_id}<br>${c.category} — ${c.status}`);
+    }
+  });
+}
+
+document.getElementById("f-apply").addEventListener("click", loadTable);
+
+let editingId = null;
+function openEdit(c) {
+  editingId = c.complaint_id;
+  document.getElementById("edit-id").textContent = c.complaint_id;
+  document.getElementById("edit-text").textContent = c.complaint || "";
+  document.getElementById("edit-status").value = c.status;
+  document.getElementById("edit-priority").value = c.priority;
+  document.getElementById("edit-department").value = c.department || "";
+  document.getElementById("edit-remarks").value = c.remarks || "";
+  document.getElementById("edit-modal").style.display = "flex";
+}
+document.getElementById("edit-cancel").addEventListener("click", () => {
+  document.getElementById("edit-modal").style.display = "none";
+});
+document.getElementById("edit-save").addEventListener("click", async () => {
+  try {
+    await api(`/api/admin/complaints/${encodeURIComponent(editingId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({
+        status: document.getElementById("edit-status").value,
+        priority: document.getElementById("edit-priority").value,
+        department: document.getElementById("edit-department").value,
+        remarks: document.getElementById("edit-remarks").value,
+      }),
+    });
+    document.getElementById("edit-modal").style.display = "none";
+    toast("Complaint updated", "success");
+    loadAll();
+  } catch (e) {
+    toast(e.message, "error");
+  }
+});
+</script>
+</body>
+</html>

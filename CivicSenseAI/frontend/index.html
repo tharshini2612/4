@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CivicSense AI — Smarter Complaint Analysis for Better Governance</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zilla+Slab:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<nav class="topbar">
+  <div class="container">
+    <div class="brand"><span class="seal">CS</span> CivicSense AI</div>
+    <div class="nav-links">
+      <a href="index.html" class="active">Home</a>
+      <a href="complaint.html">File a Complaint</a>
+      <a href="tracking.html">Track Status</a>
+      <a href="admin.html">Admin</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="container">
+    <span class="eyebrow">AI-verified · Publicly tracked · Auto-escalated</span>
+    <h1>Every civic complaint, read, routed, and remembered.</h1>
+    <p class="lede">Report a pothole, a leaking pipe, or a dark streetlight. Our AI reads it, classifies it,
+      finds if others already reported it, sets a resolution deadline, and hands you a tracking ticket —
+      no complaint disappears into a queue again.</p>
+    <div class="hero-actions">
+      <a href="complaint.html" class="btn btn-primary">File a complaint →</a>
+      <a href="tracking.html" class="btn btn-secondary">Track a complaint ID</a>
+    </div>
+  </div>
+</header>
+
+<section class="container">
+  <div class="ticket" style="max-width:480px;">
+    <div class="perf">
+      <div class="ticket-label">Sample tracking ticket</div>
+      <div class="ticket-id">CMP-20260822-7F3K9Q</div>
+      <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">
+        <span class="stamp">✓ AI classified</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="container" style="margin-top:56px;">
+  <div class="section-title"><h2 style="margin:0;">City pulse, right now</h2><div class="rule"></div></div>
+  <div class="grid-3" id="stat-cards">
+    <div class="card stat"><div class="num" id="stat-total">—</div><div class="label">Complaints filed</div></div>
+    <div class="card stat"><div class="num" id="stat-resolution">—</div><div class="label">Resolution rate</div></div>
+    <div class="card stat"><div class="num" id="stat-avg">—</div><div class="label">Avg. hours to resolve</div></div>
+  </div>
+
+  <div class="grid-2" style="margin-top:24px;">
+    <div class="card">
+      <h3 style="font-size:1rem;">Complaints by category</h3>
+      <canvas id="chart-category" height="200"></canvas>
+    </div>
+    <div class="card">
+      <h3 style="font-size:1rem;">Status breakdown</h3>
+      <canvas id="chart-status" height="200"></canvas>
+    </div>
+  </div>
+</section>
+
+<section class="container" style="margin-top:56px;">
+  <div class="section-title"><h2 style="margin:0;">Transparency wall</h2><div class="rule"></div></div>
+  <p class="hint">Every complaint filed publicly, live — no name, phone, or email attached. This is what
+    keeps the process honest.</p>
+  <div class="grid-2">
+    <div id="feed-list" class="card" style="display:flex; flex-direction:column; gap:12px;">Loading recent complaints…</div>
+    <div id="feed-map" class="map"></div>
+  </div>
+</section>
+
+<footer>
+  <div class="container">CivicSense AI — a hackathon prototype for transparent municipal governance. Not affiliated with any government body.</div>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="app.js"></script>
+<script>
+async function loadStats() {
+  try {
+    const s = await api("/api/public/stats");
+    document.getElementById("stat-total").textContent = s.total;
+    document.getElementById("stat-resolution").textContent = s.resolution_rate + "%";
+    document.getElementById("stat-avg").textContent = s.avg_resolution_hours ?? "—";
+
+    const catLabels = Object.keys(s.by_category);
+    const catData = Object.values(s.by_category);
+    new Chart(document.getElementById("chart-category"), {
+      type: "pie",
+      data: { labels: catLabels.length ? catLabels : ["No data yet"], datasets: [{
+        data: catData.length ? catData : [1],
+        backgroundColor: ["#1C6F63","#B4762B","#17223B","#963B36","#4C5568","#7C9885","#D8B26A"]
+      }] },
+      options: { plugins: { legend: { position: "bottom", labels: { boxWidth: 12, font: { size: 11 } } } } }
+    });
+
+    const statusLabels = Object.keys(s.by_priority);
+    const statusData = Object.values(s.by_priority);
+    new Chart(document.getElementById("chart-status"), {
+      type: "bar",
+      data: { labels: statusLabels.length ? statusLabels : ["No data yet"], datasets: [{
+        label: "Complaints", data: statusData.length ? statusData : [0],
+        backgroundColor: "#1C6F63", borderRadius: 4
+      }] },
+      options: { plugins: { legend: { display:false } }, scales: { y: { beginAtZero: true, ticks: { precision:0 } } } }
+    });
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+async function loadFeed() {
+  const listEl = document.getElementById("feed-list");
+  const map = L.map("feed-map").setView([20.5937, 78.9629], 4.4);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "© OpenStreetMap" }).addTo(map);
+
+  try {
+    const data = await api("/api/public/feed?limit=8");
+    if (!data.items.length) {
+      listEl.innerHTML = "<p>No complaints filed yet — be the first to report one.</p>";
+      return;
+    }
+    listEl.innerHTML = "";
+    data.items.forEach(c => {
+      const div = document.createElement("div");
+      div.style.borderBottom = "1px solid var(--line)";
+      div.style.paddingBottom = "10px";
+      div.innerHTML = `
+        <div style="display:flex; justify-content:space-between; gap:8px;">
+          <strong style="font-size:.9rem;">${escapeHtml(c.category || "Other")}</strong>
+          ${badge(c.status, c.status)}
+        </div>
+        <div class="hint">${escapeHtml(c.location || "Location not specified")} · ${badge(c.priority, c.priority)}
+        ${c.escalated ? badge("Escalated", "escalated") : ""}</div>
+      `;
+      listEl.appendChild(div);
+      if (c.latitude && c.longitude) {
+        L.circleMarker([c.latitude, c.longitude], { radius: 6, color: "#963B36", fillColor: "#B4762B", fillOpacity: .8 })
+          .addTo(map).bindPopup(`${c.category}<br>${c.status}`);
+      }
+    });
+  } catch (e) {
+    listEl.innerHTML = "<p>Couldn't load the transparency wall right now.</p>";
+  }
+}
+
+loadStats();
+loadFeed();
+</script>
+</body>
+</html>
